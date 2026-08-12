@@ -94,7 +94,29 @@ def fetch_available_models(base_url: str):
         pass
     return []
 
-def send_chat(prompt: str, parent_id=None, system_prompt=None, model="gemma3:4b", max_retries=5, timeout=300):
+def clear_ollama_cache(model: str, ollama_url: str = OLLAMA_URL):
+    try:
+        url = f"{ollama_url.rstrip('/')}/api/generate"
+        requests.post(url, json={"model": model, "keep_alive": 0}, timeout=10)
+    except Exception as e:
+        print(f"[Warning] Failed to clear Ollama cache for model {model}: {e}", flush=True)
+
+def warmup_model(model: str, system_prompt: str):
+    print(f"[{model}] Warming up model in VRAM...", flush=True)
+    try:
+        send_chat(
+            prompt="Hi",
+            parent_id=None,
+            system_prompt=system_prompt,
+            model=model,
+            timeout=120,
+            keep_alive="5m"
+        )
+        print(f"[{model}] Warm-up complete.", flush=True)
+    except Exception as e:
+        print(f"[{model}] Warm-up failed: {e}", flush=True)
+
+def send_chat(prompt: str, parent_id=None, system_prompt=None, model="gemma3:4b", max_retries=5, timeout=300, keep_alive=None):
     payload = {
         "provider": "ollama",
         "model": model,
@@ -105,6 +127,8 @@ def send_chat(prompt: str, parent_id=None, system_prompt=None, model="gemma3:4b"
         payload["parent_id"] = parent_id
     if system_prompt is not None:
         payload["system_prompt"] = system_prompt
+    if keep_alive is not None:
+        payload["keep_alive"] = keep_alive
 
     models_to_try = MODEL_FALLBACKS.get(model, [model])
 
@@ -118,7 +142,20 @@ def send_chat(prompt: str, parent_id=None, system_prompt=None, model="gemma3:4b"
 
                 if resp.status_code == 200:
                     res_data = resp.json().get("data", {})
+                    load_duration = res_data.get("load_duration", 0.0)
+                    total_duration = res_data.get("total_duration", 0.0)
+                    eval_duration = res_data.get("eval_duration", 0.0)
+                    prompt_eval_duration = res_data.get("prompt_eval_duration", 0.0)
+
+                    if total_duration > 0 and load_duration > 0:
+                        net_time = round(max(0.0, total_duration - load_duration), 4)
+                    elif eval_duration > 0 or prompt_eval_duration > 0:
+                        net_time = round(eval_duration + prompt_eval_duration, 4)
+                    else:
+                        net_time = round(max(0.0, elapsed_t - load_duration), 4)
+
                     res_data["elapsed_time"] = elapsed_t
+                    res_data["net_time"] = net_time
                     res_data["used_model"] = current_model
                     return res_data
                 elif resp.status_code == 404 and current_model != models_to_try[-1]:
@@ -192,9 +229,14 @@ def run_experiment():
         print(f" Starting evaluation for model: {model}", flush=True)
         print(f"========================================", flush=True)
 
+        clear_ollama_cache(model)
+
         for branch_flag in [False, True]:
             branch_label = "Branching (branch=True)" if branch_flag else "Linear (branch=False)"
             print(f"\n--- Model: {model} | Mode: {branch_label} ---", flush=True)
+
+            clear_ollama_cache(model)
+            warmup_model(model, system_prompt)
 
             current_parent_id = None
 
@@ -216,13 +258,14 @@ def run_experiment():
                         parent_id=parent_id,
                         system_prompt=system_prompt,
                         model=model,
-                        timeout=300
+                        timeout=300,
+                        keep_alive="5m"
                     )
 
                     response_text = res.get("content", "").strip()
                     extracted_ans = extract_choice(response_text)
                     is_correct = (extracted_ans == expected_ans) if extracted_ans else False
-                    elapsed_time = res.get("elapsed_time", 0.0)
+                    elapsed_time = res.get("net_time") if res.get("net_time") is not None else res.get("elapsed_time", 0.0)
                     token_used = res.get("token_used") or res.get("tokens_used", 0)
 
                     if not branch_flag:
