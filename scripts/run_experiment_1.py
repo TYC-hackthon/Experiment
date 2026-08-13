@@ -34,6 +34,21 @@ def setup_database():
             db.commit()
 
 
+def clear_ollama_cache(model: str, ollama_url: str = OLLAMA_BASE_URL):
+    try:
+        url = f"{ollama_url.rstrip('/')}/api/generate"
+        requests.post(url, json={"model": model, "keep_alive": 0}, timeout=10)
+    except Exception as e:
+        print(f"[Warning] Failed to clear Ollama cache for model {model}: {e}")
+
+def warmup_model(model: str, ollama_url: str = OLLAMA_BASE_URL):
+    print(f"[{model}] Warming up model in VRAM...")
+    try:
+        chat_with_ollama(model, [{"role": "user", "content": "Hi"}], base_url=ollama_url, keep_alive="5m")
+        print(f"[{model}] Warm-up complete.")
+    except Exception as e:
+        print(f"[{model}] Warm-up failed: {e}")
+
 def run_experiment():
     setup_database()
 
@@ -94,12 +109,27 @@ def run_experiment():
         tier = m["tier"]
         print(f"Testing model: {model_name} ({tier})...")
 
+        clear_ollama_cache(model_name)
+        warmup_model(model_name)
+
         start_time = time.time()
         try:
-            response_text = chat_with_ollama(
-                model_name, test_messages, base_url=OLLAMA_BASE_URL
+            res_dict = chat_with_ollama(
+                model_name, test_messages, base_url=OLLAMA_BASE_URL, keep_alive="5m"
             )
-            latency = time.time() - start_time
+            elapsed_time = time.time() - start_time
+            response_text = res_dict.get("content", "")
+            load_dur = res_dict.get("load_duration", 0.0)
+            total_dur = res_dict.get("total_duration", 0.0)
+            eval_dur = res_dict.get("eval_duration", 0.0)
+            prompt_eval_dur = res_dict.get("prompt_eval_duration", 0.0)
+
+            if total_dur > 0 and load_dur > 0:
+                latency = round(max(0.0, total_dur - load_dur), 4)
+            elif eval_dur > 0 or prompt_eval_dur > 0:
+                latency = round(eval_dur + prompt_eval_dur, 4)
+            else:
+                latency = round(max(0.0, elapsed_time - load_dur), 4)
             error = None
         except Exception as exc:
             latency = time.time() - start_time

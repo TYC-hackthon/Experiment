@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import time
+import requests
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(SCRIPT_DIR)
@@ -22,6 +23,22 @@ from app.services.providers import chat_with_ollama, post_json
 
 OLLAMA_BASE_URL = "https://sheep.ysh.xx.kg"
 OUTPUT_FILE = os.path.join(ROOT_DIR, "data", "result.3.md")
+
+
+def clear_ollama_cache(model: str, ollama_url: str = OLLAMA_BASE_URL):
+    try:
+        url = f"{ollama_url.rstrip('/')}/api/generate"
+        requests.post(url, json={"model": model, "keep_alive": 0}, timeout=10)
+    except Exception as e:
+        print(f"[Warning] Failed to clear Ollama cache for model {model}: {e}")
+
+def warmup_model(model: str, ollama_url: str = OLLAMA_BASE_URL):
+    print(f"[{model}] Warming up model in VRAM...")
+    try:
+        post_json(f"{ollama_url.rstrip('/')}/api/chat", {"model": model, "messages": [{"role": "user", "content": "Hi"}], "keep_alive": "5m"}, timeout=120)
+        print(f"[{model}] Warm-up complete.")
+    except Exception as e:
+        print(f"[{model}] Warm-up failed: {e}")
 
 
 def setup_database():
@@ -125,6 +142,9 @@ def run_experiment():
     results = []
 
     for model in models:
+        clear_ollama_cache(model)
+        warmup_model(model)
+
         print(f"Testing Scenario A (Linear Thread) for model {model}...")
         start_a = time.time()
         payload_a = {
@@ -132,11 +152,15 @@ def run_experiment():
             "messages": linear_messages,
             "stream": False,
             "options": {"num_ctx": 16384},
+            "keep_alive": "5m",
         }
         res_a = post_json(f"{OLLAMA_BASE_URL}/api/chat", payload_a, timeout=180)
         latency_a = time.time() - start_a
         text_a = res_a.get("message", {}).get("content", "").strip()
         tokens_a = res_a.get("prompt_eval_count", 0)
+
+        clear_ollama_cache(model)
+        warmup_model(model)
 
         print(f"Testing Scenario B (Branch & Merge) for model {model}...")
         start_b = time.time()
@@ -145,6 +169,7 @@ def run_experiment():
             "messages": branch_merge_messages,
             "stream": False,
             "options": {"num_ctx": 16384},
+            "keep_alive": "5m",
         }
         res_b = post_json(f"{OLLAMA_BASE_URL}/api/chat", payload_b, timeout=180)
         latency_b = time.time() - start_b

@@ -238,23 +238,56 @@ def run_experiment():
             clear_ollama_cache(model)
             warmup_model(model, system_prompt)
 
+            current_pid = None
+            paragraph_node_id = None
             current_parent_id = None
 
+            total_questions = len(df)
             for idx, row in df.iterrows():
+                progress_pct = ((idx + 1) / total_questions) * 100
+                progress_str = f"{idx + 1}/{total_questions} ({progress_pct:.1f}%)"
                 q_id = str(row["id"]).strip()
+                pid = str(row["pid"]).strip()
                 expected_ans = str(row["answer"]).strip().upper()
-                prompt_text = str(row["text"]).strip()
+                paragraph_text = str(row["paragraph"]).strip()
+                question_text = str(row["question"]).strip()
 
                 key = (q_id, model, str(branch_flag))
                 if key in completed_keys:
-                    print(f"[{model}][{branch_label}] Skipping Q: {q_id} (Already recorded)", flush=True)
+                    print(f"[{model}][{branch_label}][{progress_str}] Skipping Q: {q_id} (Already recorded)", flush=True)
                     continue
 
-                parent_id = None if branch_flag else current_parent_id
+                if pid != current_pid:
+                    current_pid = pid
+                    paragraph_node_id = None
+                    current_parent_id = None
+
+                if paragraph_node_id is None:
+                    try:
+                        print(f"[{model}][{branch_label}][{progress_str}] Sending paragraph for PID: {pid}", flush=True)
+                        para_res = send_chat(
+                            prompt=paragraph_text,
+                            parent_id=None,
+                            system_prompt=system_prompt,
+                            model=model,
+                            timeout=300,
+                            keep_alive="5m"
+                        )
+                        paragraph_node_id = para_res.get("currentNodeId") or para_res.get("current_node_id")
+                        current_parent_id = paragraph_node_id
+                    except Exception as e:
+                        print(f"[{model}][{branch_label}][{progress_str}] Error sending paragraph for PID {pid}: {e}", flush=True)
+                        current_pid = None
+                        paragraph_node_id = None
+                        current_parent_id = None
+                        time.sleep(2)
+                        continue
+
+                parent_id = paragraph_node_id if branch_flag else current_parent_id
 
                 try:
                     res = send_chat(
-                        prompt=prompt_text,
+                        prompt=question_text,
                         parent_id=parent_id,
                         system_prompt=system_prompt,
                         model=model,
@@ -286,10 +319,10 @@ def run_experiment():
                     append_record(OUTPUT_FILE, record)
                     completed_keys.add(key)
 
-                    print(f"[{model}][{branch_label}] Q: {q_id} | Expected: {expected_ans} | Got: {extracted_ans} | Correct: {is_correct} | Time: {elapsed_time}s | Tokens: {token_used}", flush=True)
+                    print(f"[{model}][{branch_label}][{progress_str}] Q: {q_id} | Expected: {expected_ans} | Got: {extracted_ans} | Correct: {is_correct} | Time: {elapsed_time}s | Tokens: {token_used}", flush=True)
 
                 except Exception as e:
-                    print(f"[{model}][{branch_label}] Error processing Q {q_id}: {e}", flush=True)
+                    print(f"[{model}][{branch_label}][{progress_str}] Error processing Q {q_id}: {e}", flush=True)
                     if not branch_flag:
                         current_parent_id = None
                     time.sleep(2)
