@@ -7,8 +7,8 @@ import requests
 
 BASE_URL = os.getenv("BACKEND_API_URL", "http://127.0.0.1:5000/api")
 OLLAMA_URL = os.getenv("OLLAMA_BASE_URL", "https://sheep.ysh.xx.kg")
-DATASET_FILE = "dataset/ds.csv"
-OUTPUT_FILE = "Experiment/final.csv"
+DATASET_FILE = "../dataset/ds.csv"
+OUTPUT_FILE = "final.csv"
 
 CSV_FIELDS = [
     "ID",
