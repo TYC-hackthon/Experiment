@@ -72,7 +72,7 @@ def load_existing_records(file_path: str):
     return completed
 
 def init_output_csv(file_path: str):
-    os.makedirs(os.path.dirname(file_path), exist_ok=True)
+    # os.makedirs(os.path.dirname(file_path), exist_ok=True)
     if not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
         with open(file_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
