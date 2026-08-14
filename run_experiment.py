@@ -25,8 +25,8 @@ CSV_FIELDS = [
 TARGET_MODELS = [
     "gemma3:4b",
     "gemma3:12b",
-    "gemma4:12b",
-    "qwen3.5:latest",
+#    "gemma4:12b",
+#    "qwen3.5:latest",
     "llama3.2:1b"
 ]
 
